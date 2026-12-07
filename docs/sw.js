@@ -1,5 +1,5 @@
 // Offline cache for the food diary PWA. VERSION changes on every build, so a new build replaces the old cache.
-const CACHE = 'fd-58480ed4d9';
+const CACHE = 'fd-4196772e43';
 const CORE = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', e => {

@@ -187,9 +187,30 @@ SHOP = [
 ]
 shop = [dict(cat=c,id=i,n=n,need=q,u=u,buy=b,when=w,est=e) for c,i,n,q,u,b,w,e in SHOP]
 
+
+# ---------- raw products per unit of each dish / simple food, in shopping-list units (for "buy for one day") ----------
+RAWMAP = {'бедро куриное филе':'thigh','свинина корейка б/к':'loin','свинина лопатка':'shoulder','горбуша филе':'salmon','крабовые палочки':'crab',
+ 'яйцо':'eggs','творог 5%':'tvorog','кефир 2.5%':'kefir','молоко 2.5%':'milk','ряженка 4%':'ryazhenka','сметана 15%':'smetana','сыр полутвёрдый':'cheese',
+ 'масло сливочное':'butter','огурец':'cucumber','пекинская капуста':'napa','картофель':'potato','капуста белокочанная':'cabbage','квашеная капуста':'sauerkraut',
+ 'лук':'onion','морковь':'carrot','перец болгарский':'pepper','зелень':'greens','яблоко':'apple','банан':'banana','киви':'kiwi','гречка':'buckwheat','рис':'rice',
+ 'булгур':'bulgur','макароны тв. сортов':'pasta','овсяные хлопья':'oats','мука':'flour','кукуруза консерв.':'corn','томатная паста':'paste','грецкий орех':'walnut',
+ 'хлеб пшеничный':'bread','хлеб цельнозерновой':'bread_w','масло растительное':'oil','мёд':'spices'}
+PCS = {'eggs':55, 'banana':100, 'kiwi':70}   # grams in one piece
+def conv(shop_id, g): return g/PCS[shop_id] if shop_id in PCS else g
+raw = {}
+for comp,(fid_,name,u) in DISH.items():
+    per = {}
+    for k,g in P.C[comp].items():
+        sid = RAWMAP[k]; per[sid] = per.get(sid,0) + conv(sid, g if comp in P.PIECE else g/100)
+    raw[fid_] = {k: round(v,4) for k,v in per.items()}
+for k,(fid_,name,u) in PROD.items():
+    sid = RAWMAP[k]; raw[fid_] = {sid: round(conv(sid,1),4)}
+# things the plan does not weigh but a cook still has to buy
+EXTRA = {'gorb_tush':{'lemon':0.5}, 'shashlyk':{'kefir':100,'coal':1}, 'kart_ugli':{}}
+
 data = {
  'persons': {'she':{'n':'Она','kcal':1950,'p':105,'f':78,'c':200}, 'he':{'n':'Он','kcal':2880,'p':215,'f':140,'c':180}},
- 'foods': foods, 'week': week, 'recipes': R, 'evenings': {str(k):v for k,v in EVENINGS.items()}, 'shop': shop,
+ 'foods': foods, 'week': week, 'recipes': R, 'evenings': {str(k):v for k,v in EVENINGS.items()}, 'shop': shop, 'raw': raw, 'extra': EXTRA,
 }
 # sanity: every recipe id is a food, every evening dish has a recipe
 for ev in EVENINGS.values():

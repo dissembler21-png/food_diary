@@ -372,7 +372,76 @@ function normUnit(u){ return u==='кг' ? ['г',1000] : u==='л' ? ['мл',1000]
 function pricesOf(item){ return all('prices').filter(p => p.item===item).sort((a,b) => a.date < b.date ? 1 : a.date > b.date ? -1 : (b.updatedAt||0)-(a.updatedAt||0)); }
 function perBasis(p){ const [u] = normUnit(p.u); const amt = p.amt * normUnit(p.u)[1]; const b = BASIS[u]; return b ? {v: p.price/amt*b[1], unit: '₽/'+b[0], u} : null; }
 function estCost(it){ const last = pricesOf(it.id)[0]; if (last){ const pb = perBasis(last); if (pb && pb.u===it.u) return {v: pb.v*it.need/BASIS[it.u][1], real:true}; } return {v: it.est, real:false}; }
+
+/* ---------- buy for one day: what gets cooked or eaten raw on that date ---------- */
+function dayNeeds(date){
+  const wd = wdOf(date), tmr = (wd+1)%7, prev = (wd+6)%7, e = evPlan(wd), why = {};
+  const need = {};
+  const addDish = (id, q, reason) => { const r = DATA.raw[id]; if (!r || !q) return;
+    for (const [sid, k] of Object.entries(r)){ need[sid] = (need[sid]||0) + k*q; (why[sid] = why[sid] || new Set()).add(reason); }
+    for (const [sid, v] of Object.entries((DATA.extra||{})[id] || {})){ need[sid] = (need[sid]||0) + v; (why[sid] = why[sid] || new Set()).add(reason); } };
+  const both = (w, m, id) => PERS.reduce((s,p) => s + (DATA.week[w][m][p]||[]).filter(x => x[0]===id).reduce((a,x) => a+x[1], 0), 0);
+  // evening cooking on this date: dinner tonight, lunch and breakfast prep for tomorrow (salad is cut for tomorrow's lunch too)
+  for (const id of e.dinner) addDish(id, both(wd,'d',id), 'ужин');
+  const lunchIds = [...e.lunch, ...(both(tmr,'l','salat') ? ['salat'] : [])];
+  for (const id of lunchIds) addDish(id, both(tmr,'l',id), 'обед на завтра');
+  for (const id of e.prep) addDish(id, both(tmr,'b',id), 'завтрак на завтра');
+  // eaten on this date without evening cooking: morning-cooked breakfast and everything raw (bread, kefir, fruit, cottage cheese…)
+  const prepYesterday = evPlan(prev).prep;
+  for (const [m,l] of MEALS){
+    const ids = new Set(PERS.flatMap(p => (DATA.week[wd][m][p]||[]).map(x => x[0])));
+    for (const id of ids){
+      const cookedEarlier = m==='b' ? prepYesterday.includes(id) : (DATA.recipes[id] && m!=='b');
+      if (cookedEarlier) continue;
+      if (m!=='b' && id==='salat') continue;
+      addDish(id, both(wd,m,id), l.toLowerCase());
+    }
+    for (const r of (DATA.week[wd][m].rec || [])) if (r==='kasha'){} // oats and milk already counted as raw items
+  }
+  return {need, why};
+}
+const PANTRY = new Set(['buckwheat','rice','bulgur','pasta','oats','flour','paste','oil','spices','corn']);
+const G_PER_PC = {greens:50, bread:400, bread_w:400};   // day amounts of these come in grams, the week list counts pieces
+function qtyFmt(it, q){
+  if (G_PER_PC[it.id]){ const g = Math.ceil(q/10)*10, part = q/G_PER_PC[it.id]; return g+' г'+(it.id==='greens' ? '' : ' (≈ '+(part<=0.3 ? '¼' : part<=0.6 ? '½' : fmt(Math.ceil(part*2)/2,1))+' '+(it.id==='bread' ? 'батона' : 'буханки')+')'); }
+  if (it.u==='шт'){ const r = it.id==='eggs' ? Math.ceil(q-0.01) : Math.ceil(q*2-0.01)/2; return fmt(r, r%1 ? 1 : 0)+' шт'; }
+  const r = q>=50 ? Math.ceil(q/10)*10 : Math.ceil(q);
+  return it.u==='мл' ? (r>=1000 ? fmt(r/1000,2)+' л' : r+' мл') : (r>=1000 ? fmt(r/1000,2)+' кг' : r+' г');
+}
+function costOf(it, q){ if (G_PER_PC[it.id]) q = q/G_PER_PC[it.id]; const last = pricesOf(it.id)[0]; const pb = last && perBasis(last); if (pb && pb.u===it.u) return {v: pb.v*q/BASIS[it.u][1], real:true}; return {v: it.est*q/it.need, real:false}; }
+function vShopDay(date){
+  const key = 'day-'+date; const doc = get('shop', key) || {checked:{}};
+  const upd = fn => { const x = clone(get('shop', key) || {checked:{}}); fn(x); put('shop', key, x); };
+  const {need, why} = dayNeeds(date);
+  const items = DATA.shop.filter(it => need[it.id] > 0.01 && it.id!=='spices');
+  const buy = items.filter(it => !PANTRY.has(it.id)), pantry = items.filter(it => PANTRY.has(it.id));
+  const total = buy.reduce((s,it) => s + costOf(it, need[it.id]).v, 0);
+  const bought = buy.filter(it => doc.checked[it.id]).length;
+  const wd = wdOf(date), e = evPlan(wd);
+  const row = it => { const on = !!doc.checked[it.id]; const c = costOf(it, need[it.id]); const open = S.ui.shopOpen===it.id; const last = pricesOf(it.id)[0]; const pb = last && perBasis(last);
+    return h('div',{class:'shoprow'+(on?' on':'')},
+      h('div',{class:'row', style:'flex-wrap:nowrap;align-items:flex-start'},
+        h('button',{type:'button', class:'ok'+(on?' on':''), 'aria-label': on ? 'Не куплено' : 'Куплено', onclick: () => { upd(x => { if (x.checked[it.id]) delete x.checked[it.id]; else x.checked[it.id] = Date.now(); }); if (!on && !pricesOf(it.id).some(p => p.date===today())) S.ui.shopOpen = it.id; }}, '✓'),
+        h('button',{type:'button', class:'grow shopmain', onclick: () => { S.ui.shopOpen = open ? null : it.id; render(); }},
+          h('span',{class:on?'struck':''}, it.n+' — ', h('b',{}, qtyFmt(it, need[it.id]))), h('span',{class:'tiny muted', style:'display:block'}, 'для: '+[...why[it.id]].join(', '))),
+        h('div',{class:'shopprice'}, pb ? h('span',{class:'small num'}, fmt(pb.v, pb.v<100?1:0)+' '+pb.unit) : null, h('span',{class:'tiny muted'}, (c.real?'≈ ':'~ ')+fmt(c.v,0)+' ₽'))),
+      open ? priceForm(it, weekKey(date)) : null); };
+  return frag(
+    card(h('div',{class:'row between'}, h('h2',{}, 'Закупка на '+(date===today() ? 'сегодня' : date===addDays(today(),1) ? 'завтра' : WD[wd])), h('span',{class:'pill'}, dShort(date)+', '+WD[wd])),
+      h('div',{class:'small'}, 'Вечером готовим: '+e.dinner.map(recName).join(', ')+'; на обед завтра: '+e.lunch.map(recName).join(', ')+(e.prep.length ? '; к завтраку: '+e.prep.map(recName).join(', ') : '')+'. Плюс всё, что едим в этот день без готовки: хлеб, кефир, фрукты, творог.'),
+      h('div',{class:'kpis'}, stat(bought+'/'+buy.length, 'куплено'), stat(fmt(total,0)+' ₽', 'примерно'), stat(pantry.length, 'проверить дома')),
+      h('div',{class:'tiny muted'}, 'Количество — сырой вес на двоих. Сегодняшний обед уже приготовлен вчера вечером, его здесь нет.')),
+    card('Купить', buy.length ? h('div',{class:'list'}, buy.map(row)) : h('div',{class:'empty'}, 'На этот день покупать нечего.')),
+    pantry.length ? card('Проверить, есть ли дома', h('div',{class:'list'}, pantry.map(it => h('div',{class:'li', style:'cursor:default'}, h('span',{class:'grow'}, it.n), h('b',{class:'small'}, qtyFmt(it, need[it.id])))))) : null
+  );
+}
 function vShop(){
+  const mode = S.ui.shopMode || 'week';
+  const modeChips = card(null, chips([['week','На неделю'],['today','На сегодня'],['tomorrow','На завтра']], mode, v => { S.ui.shopMode = v; S.ui.shopOpen = null; render(); }));
+  if (mode!=='week') return frag(modeChips, vShopDay(mode==='today' ? today() : addDays(today(),1)));
+  return frag(modeChips, vShopWeek());
+}
+function vShopWeek(){
   const wk = weekKey(today()); const doc = get('shop', wk) || {checked:{}, extra:[]};
   const upd = fn => { const x = clone(get('shop', wk) || {checked:{}, extra:[]}); fn(x); put('shop', wk, x); };
   const filt = S.ui.shopWhen || 'all';
