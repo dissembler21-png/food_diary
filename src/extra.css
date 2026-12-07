@@ -1,0 +1,34 @@
+/* food diary additions */
+nav.tabs{grid-template-columns:repeat(5,1fr)}
+.timer{display:grid;gap:6px}
+.timer .in2.over{background:var(--accent);color:var(--on-accent)}
+.meal.eaten{opacity:.9}
+.meal.eaten b{color:var(--good)}
+.struck{text-decoration:line-through;color:var(--muted)}
+.ul{margin:0;padding-left:20px;display:grid;gap:4px}
+.steps{margin:0;padding-left:22px;display:grid;gap:10px}
+.stepline{display:flex;gap:10px;align-items:flex-start;justify-content:space-between}
+.stepline > span{flex:1}
+.step{display:flex;gap:10px;align-items:center;padding:8px 0;border-top:1px solid var(--line)}
+.step:first-child{border-top:0}
+.step.on .grow{color:var(--muted);text-decoration:line-through}
+.step.cur{background:var(--accent-soft);margin:0 -8px;padding:8px;border-radius:8px;border-top-color:transparent}
+.tog.big{font-size:14.5px;color:var(--ink);padding:4px 0}
+.tog.big input{width:22px;height:22px;flex:none}
+.shoprow{padding:8px 0;border-top:1px solid var(--line);display:grid;gap:8px}
+.shoprow:first-child{border-top:0}
+.shopmain{background:none;border:0;padding:2px 0;text-align:left;cursor:pointer;min-width:0}
+.pricebox{background:var(--sunk);border-radius:8px;padding:10px;display:grid;gap:8px}
+.pricebox .fi{background:var(--surface)}
+.h2like{font-family:var(--display);font-weight:500;font-size:17px;letter-spacing:.03em;text-transform:uppercase}
+details.card > summary{list-style:none}
+details.card > summary::-webkit-details-marker{display:none}
+.datenav .d{background:none;border:0;cursor:pointer;font:inherit;font-weight:600}
+main{padding-bottom:calc(150px + var(--tmh,0px))}
+.timer .in2{padding:7px 10px;gap:8px}
+.timer b{font-size:22px;min-width:58px}
+.timer .tlab{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.timer button{padding:6px 9px;font-size:13px}
+.shopmain{flex:1}
+.shopprice{text-align:right;display:grid;gap:2px;flex:none;padding-top:2px}
+select.in.unit{width:64px;flex:none;padding-inline:6px}

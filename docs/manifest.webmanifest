@@ -1,0 +1,16 @@
+{
+  "name": "Дневник питания",
+  "short_name": "Питание",
+  "description": "Меню на двоих, дневник еды, пошаговая готовка и покупки с ценами. Работает без интернета.",
+  "lang": "ru",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#101615",
+  "theme_color": "#19211F",
+  "icons": [
+    {"src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable"},
+    {"src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"}
+  ]
+}
