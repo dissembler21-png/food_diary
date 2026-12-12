@@ -270,7 +270,9 @@ function freezerBags(){
 }
 function bagsForThaw(date){ const wdTomorrow = (wdOf(date)+1)%7; return freezerBags().filter(b => b.wd===wdTomorrow || (b.dish==='shashlyk' && b.wd===(wdOf(date)+1)%7)); }
 function vPrep(){
-  const twd = wdOf(today()), wk = twd>=4 ? addDays(today(), 7-twd) : weekKey(today());   // from Friday on, packing is for the coming week const key = 'prep-'+wk; const doc = get('shop', key) || {packed:{}};
+  // from Friday on, packing is for the coming week
+  const twd = wdOf(today()), wk = twd>=4 ? addDays(today(), 7-twd) : weekKey(today());
+  const key = 'prep-'+wk; const doc = get('shop', key) || {packed:{}};
   const upd = fn => { const x = clone(get('shop', key) || {packed:{}}); x.packed = x.packed || {}; fn(x); put('shop', key, x); };
   const bags = freezerBags();
   const byMeat = {}; for (const b of bags) (byMeat[b.sid] = byMeat[b.sid] || []).push(b);
