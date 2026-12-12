@@ -131,6 +131,53 @@ R = {
    'steps':[['Довести молоко до кипения',0],['Всыпать хлопья, варить на слабом огне, помешивая',6],['Добавить банан кружками, масло и мёд',0]]},
 }
 R['pyure']['note'] = ''
+
+# ---------- fish variants: the three fish dinners can use another fish (store may not have pink salmon) ----------
+# key: (genitive-free name, shop id, kcal, P, F, C per 100 g raw, raw g per 100 g cooked, his portion factor, est ₽ per g)
+FISH = {
+ 'salmon':     ('Горбуша',            'salmon',     140, 20.5, 6.5,  0, 124, 1.0, 0.70),
+ 'salmon_can': ('Горбуша (консервы)', 'salmon_can', 136, 21.0, 5.8,  0, 100, 1.0, 0.75),
+ 'mackerel':   ('Скумбрия',           'mackerel',   205, 18.6, 13.9, 0, 124, 0.8, 0.45),
+ 'hake':       ('Хек',                'hake',        86, 16.6, 2.2,  0, 124, 1.2, 0.45),
+ 'pollock':    ('Минтай',             'pollock',     72, 15.9, 0.9,  0, 124, 1.2, 0.40),
+}
+FEM = {'salmon':'а','salmon_can':'а','mackerel':'а','hake':'','pollock':''}   # тушёная / тушёный
+fish_variants = {}
+for k,(nm,sid,kc,pp,ff,cc,r,hf,est) in FISH.items():
+    oil = 0 if k in ('mackerel','salmon_can') else 1
+    canned = k=='salmon_can'
+    tid = 'gorb_tush' if k=='salmon' else 'fish_tush_'+k
+    sidm = 'gorb_smet' if k=='salmon' else 'fish_smet_'+k
+    def mk(fid_, name, rawper):
+        t = [0,0,0,0]
+        for prod,g in rawper.items():
+            v = (kc,pp,ff,cc) if prod==sid else {'oil':(899,0,99.9,0),'smetana':(160,2.6,15,3),'onion':(41,1.4,0,8.2)}[prod]
+            for i in range(4): t[i] += v[i]*g/100
+        foods[fid_] = {'n':name,'u':'г','k':round(t[0],1),'p':round(t[1],2),'f':round(t[2],2),'c':round(t[3],2),'dish':1}
+    tush_name = nm+(' тёплая' if canned else ' тушён'+('ая' if FEM[k] else 'ый'))
+    smet_name = nm+' в сметане'
+    mk(tid, tush_name, {sid:r, 'oil':oil})
+    mk(sidm, smet_name, {sid: 95*r/124, 'smetana':15, 'onion':8})
+    RAWF = {tid: {sid: r/100, 'oil': oil/100}, sidm: {sid: 0.95*r/124, 'smetana':0.15, 'onion':0.08}}
+    fish_variants[k] = {'tush':tid, 'smet':sidm, 'he':hf, 'shop':sid, 'name':nm, 'est':est, 'raw':RAWF}
+    if canned:
+        R[tid] = {'t':10,'ing':['горбуша в собственном соку — 2 банки по 245 г','лимон, укроп'],'steps':[
+            ['Открыть банки, сок слить в сковороду',0],['Рыбу разобрать крупными кусками, вынуть хребет и крупные кости (мелкие мягкие — можно есть)',0],
+            ['Выложить в сок, крышка, прогреть на слабом огне',3],['Сбрызнуть лимоном, посыпать укропом',0]]}
+        R[sidm] = {'t':10,'ing':['горбуша в собственном соку — 2 банки по 245 г','сметана 55 г','лук 30 г'],'steps':[
+            ['Лук полукольцами протушить в сковороде с 2 ст. л. воды',3],['Рыбу разобрать кусками, вынуть хребет и крупные кости',0],
+            ['Выложить к луку, залить сметаной с 3 ст. л. сока из банки, крышка, слабый огонь',4]]}
+    elif k!='salmon':
+        lean = k in ('hake','pollock')
+        R[tid] = {'t':20,'ing':[nm.lower()+' — филе 450 г (разморозить в холодильнике с вечера)','½ лимона','укроп']+(['1 ч. л. масла'] if oil else [])+['соль'],'steps':[
+            ['Нарезать на порции, посолить, сбрызнуть лимоном'+('. Крупные кости вынуть пинцетом' if k=='mackerel' else ''),0],
+            [('Сковорода с маслом, ' if oil else 'Сухая сковорода (рыба жирная), ')+'рыба кожей вниз, средний огонь',4],
+            ['Перевернуть, 3 ст. л. воды, укроп, крышка, слабый огонь'+('. Нежирная — не передерживать' if lean else ''),7 if lean else 9]]}
+        R[sidm] = {'t':25,'ing':[nm.lower()+' — филе 350 г','сметана 55 г','лук 30 г','соль'],'steps':[
+            ['Лук полукольцами протушить в сковороде с 2 ст. л. воды',3],['Сверху рыбу порциями, посолить',0],['Сметану развести 50 мл воды, залить, крышка, слабый огонь',11 if lean else 13]]}
+SLOTS = [  # fish dinners: weekday index, menu meal, dish kind
+ {'wd':2,'kind':'tush','label':'Среда, ужин'}, {'wd':4,'kind':'smet','label':'Пятница, ужин'}, {'wd':6,'kind':'tush','label':'Воскресенье, ужин'}]
+
 # breakfast/snack items without cooking
 EVENINGS = {  # weekday index of the evening (0=Пн): dinner today, lunch tomorrow, breakfast tomorrow prep
  6:{'dinner':['gorb_tush','bulgur','salat'],'lunch':['kur_tush','grechka'],'prep':[]},
@@ -148,6 +195,10 @@ SHOP = [
  ('Мясо и рыба','loin','Свиная корейка без кости',1300,'г','1,3 кг (Вс 0,4 + Чт 0,9)','Вс + Чт',650),
  ('Мясо и рыба','shoulder','Свиная лопатка',600,'г','0,6 кг','Вс',270),
  ('Мясо и рыба','salmon','Горбуша, филе (заморож.)',1250,'г','1,25 кг','Вс',875),
+ ('Мясо и рыба','salmon_can','Горбуша в собств. соку (консервы)',0,'г','банки по 245 г','Вс',0),
+ ('Мясо и рыба','mackerel','Скумбрия (филе или тушка)',0,'г','—','Вс',0),
+ ('Мясо и рыба','hake','Хек, филе',0,'г','—','Вс',0),
+ ('Мясо и рыба','pollock','Минтай, филе',0,'г','—','Вс',0),
  ('Мясо и рыба','crab','Крабовые палочки',200,'г','200 г','Чт',100),
  ('Молочное и яйца','eggs','Яйца',33,'шт','4 десятка','Вс',480),
  ('Молочное и яйца','tvorog','Творог 5 %',2300,'г','2,3 кг (Вс 1,2 + Чт 1,1)','Вс + Чт',1380),
@@ -185,7 +236,10 @@ SHOP = [
  ('Бакалея и хлеб','spices','Мёд, специи, фольга',1,'шт','если нет дома','Вс',0),
  ('Бакалея и хлеб','coal','Уголь для мангала',1,'шт','1 мешок','Сб',250),
 ]
-shop = [dict(cat=c,id=i,n=n,need=q,u=u,buy=b,when=w,est=e) for c,i,n,q,u,b,w,e in SHOP]
+shop = [dict(cat=c,id=i,n=n,need=q,u=u,buy=b,when=w,est=e, eu=(e/q if q else 0)) for c,i,n,q,u,b,w,e in SHOP]
+for fv in fish_variants.values():
+    for it in shop:
+        if it['id']==fv['shop']: it['eu'] = fv['est']
 
 
 # ---------- raw products per unit of each dish / simple food, in shopping-list units (for "buy for one day") ----------
@@ -205,18 +259,21 @@ for comp,(fid_,name,u) in DISH.items():
     raw[fid_] = {k: round(v,4) for k,v in per.items()}
 for k,(fid_,name,u) in PROD.items():
     sid = RAWMAP[k]; raw[fid_] = {sid: round(conv(sid,1),4)}
+for fv in fish_variants.values():
+    raw.update({k:{a:round(b,4) for a,b in v.items() if b} for k,v in fv['raw'].items()})
 # things the plan does not weigh but a cook still has to buy
-EXTRA = {'gorb_tush':{'lemon':0.5}, 'shashlyk':{'kefir':100,'coal':1}, 'kart_ugli':{}}
+EXTRA = {'gorb_tush':{'lemon':0.5}, 'fish_tush_mackerel':{'lemon':0.5}, 'fish_tush_hake':{'lemon':0.5}, 'fish_tush_pollock':{'lemon':0.5}, 'fish_tush_salmon_can':{'lemon':0.25}, 'shashlyk':{'kefir':100,'coal':1}, 'kart_ugli':{}}
 
 data = {
  'persons': {'she':{'n':'Она','kcal':1950,'p':105,'f':78,'c':200}, 'he':{'n':'Он','kcal':2880,'p':215,'f':140,'c':180}},
- 'foods': foods, 'week': week, 'recipes': R, 'evenings': {str(k):v for k,v in EVENINGS.items()}, 'shop': shop, 'raw': raw, 'extra': EXTRA,
+ 'foods': foods, 'week': week, 'recipes': R, 'evenings': {str(k):v for k,v in EVENINGS.items()}, 'shop': shop, 'raw': raw, 'extra': EXTRA, 'fish': fish_variants, 'slots': SLOTS,
 }
 # sanity: every recipe id is a food, every evening dish has a recipe
 for ev in EVENINGS.values():
     for k in ev['dinner']+ev['lunch']+ev['prep']: assert k in R, k
 week[5]['b']['rec'] = ['kasha']
 for k in R: assert k in foods or k=='kasha', k
+for fv in fish_variants.values(): assert fv['tush'] in R and fv['smet'] in R
 out = json.dumps(data, ensure_ascii=False, separators=(',',':')).replace('<','\\u003c')
 pathlib.Path(__file__).parent.joinpath('data.json').write_text(out, encoding='utf8')
 print('data.json', len(out), 'bytes;', len(foods), 'foods;', len(R), 'recipes')

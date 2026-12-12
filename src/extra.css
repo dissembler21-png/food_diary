@@ -1,5 +1,6 @@
 /* food diary additions */
-nav.tabs{grid-template-columns:repeat(5,1fr)}
+nav.tabs{grid-template-columns:repeat(6,1fr)}
+nav.tabs a span{font-size:11px}
 .timer{display:grid;gap:6px}
 .timer .in2.over{background:var(--accent);color:var(--on-accent)}
 .meal.eaten{opacity:.9}

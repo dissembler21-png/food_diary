@@ -126,6 +126,21 @@ function eatenNut(date, p){
   }
   return s;
 }
+/* fish dinners can use another fish: rebuild the week from the base plan with the chosen fish */
+const BASE_WEEK = clone(DATA.week), BASE_EV = clone(DATA.evenings);
+let fishSig = '';
+function fishChoice(){ const f = cfg().fish || {}; return DATA.slots.map((s,i) => f[i] && DATA.fish[f[i]] ? f[i] : 'salmon'); }
+function applyFish(){
+  const ch = fishChoice(), sig = ch.join();
+  if (sig===fishSig) return; fishSig = sig;
+  const week = clone(BASE_WEEK), ev = clone(BASE_EV);
+  DATA.slots.forEach((s,i) => {
+    const from = DATA.fish.salmon[s.kind], fv = DATA.fish[ch[i]], to = fv[s.kind];
+    for (const p of PERS) week[s.wd].d[p] = week[s.wd].d[p].map(([id,q]) => id===from ? [to, p==='he' ? Math.round(q*fv.he/10)*10 : q] : [id,q]);
+    ev[String(s.wd)].dinner = ev[String(s.wd)].dinner.map(id => id===from ? to : id);
+  });
+  DATA.week = week; DATA.evenings = ev;
+}
 const recipesOf = list => [...new Set(list.map(([id]) => id).filter(id => DATA.recipes[id]))];
 
 /* ---------- timers (several at once: two burners), wake lock, sound ---------- */
@@ -193,7 +208,8 @@ function vToday(){
   const head = card(h('div',{class:'row between'}, h('h2',{}, 'Меню: '+WD_LONG[wd]), h('a',{class:'btn sm', href:'#cook'}, 'Готовка →')),
     dateNav(),
     nm ? h('div',{class:'note small'}, h('b',{}, 'Следующий приём: '+nm.l+' в '+c.times[nm.m]), nm.at > Date.now() ? ' · через '+minsTxt((nm.at-Date.now())/60000) : ' · пора') : null,
-    teaHint(date));
+    teaHint(date),
+    isT && bagsForThaw(date).length ? h('div',{class:'note small'}, h('b',{}, 'Вечером из морозилки в холодильник: '), bagsForThaw(date).map(b => MEAT[b.sid].toLowerCase()+' '+b.g+' г').join(', '), h('a',{href:'#prep', style:'margin-left:6px'}, 'подробнее')) : null);
   const totals = card('Итог дня', ...PERS.map(p => { const e = eatenNut(date,p), T = c.targets[p];
     return h('div',{style:'display:grid;gap:6px'}, h('h3',{}, T.n), h('div',{class:'bars'}, bar('Калории', e[0], T.kcal, 'ккал'), bar('Белок', e[1], T.p, 'г'))); }));
   const meals = MEALS.map(([m,l]) => {
@@ -226,6 +242,75 @@ function extraForm(date, p, m, L){
     h('button',{class:'btn sm primary', type:'button', onclick: () => { if (!t.value.trim()) return; S.ui.extra = null; setMeal(date,p,m,{extra:[...(L.extra||[]), {t:t.value.trim(), k:parseNum(kk.value)||0, p:parseNum(pp.value)||0}]}); }}, 'Добавить'));
 }
 
+
+/* ---------- Prep: portion raw meat for the freezer, straight from the menu ---------- */
+const MEAT = {thigh:'Бедро куриное (филе)', loin:'Свиная корейка', shoulder:'Свиная лопатка', salmon:'Горбуша, филе', mackerel:'Скумбрия', hake:'Хек', pollock:'Минтай'};
+const CUT = {kur_tush:'целые бёдра', kur_syr:'целые бёдра', plov:'кубик 2 см', kur_ovosh:'полоски 1 см', kur_kuk:'кубик 2 см', kur_kap:'кубик 2 см',
+  otbivnye:'4 куска по 1,5 см, можно сразу отбить', svin_kap:'кубик 2 см', gulyash:'кубик 2 см', zharkoe:'кубик 2 см', shashlyk:'куски по 4 см',
+  gorb_tush:'порционные куски', gorb_smet:'порционные куски'};
+const cutOf = id => CUT[id] || (id.startsWith('fish_') ? 'порционные куски' : 'как в рецепте');
+function freezerBags(){
+  // one bag per dish per cooking evening: what goes in, how to cut, when to move it to the fridge
+  const bags = [];
+  const order = [6,0,1,2,3,4,5]; // the week's cooking starts on Sunday evening
+  for (const wd of order){
+    const e = DATA.evenings[String(wd)], tmr = (wd+1)%7;
+    const both = (w, m, id) => PERS.reduce((s,p) => s + (DATA.week[w][m][p]||[]).filter(x => x[0]===id).reduce((a,x) => a+x[1], 0), 0);
+    const list = [...e.dinner.map(id => [id, both(wd,'d',id), 'ужин '+WD[wd]]), ...e.lunch.map(id => [id, both(tmr,'l',id), 'обед '+WD[tmr]])];
+    for (const [id, q, why] of list){
+      const r = DATA.raw[id] || {};
+      for (const [sid, k] of Object.entries(r)) if (MEAT[sid] && k*q > 1){
+        const canned = sid==='salmon_can';
+        if (canned) continue;
+        bags.push({key: wd+':'+id+':'+sid, sid, g: Math.round(k*q/10)*10, dish: id, why, wd, cut: cutOf(id), out: wd===5 && id==='shashlyk' ? 'в пятницу вечером (в субботу утром — маринад)' : 'накануне вечером ('+WD[(wd+6)%7]+')'});
+      }
+    }
+  }
+  return bags;
+}
+function bagsForThaw(date){ const wdTomorrow = (wdOf(date)+1)%7; return freezerBags().filter(b => b.wd===wdTomorrow || (b.dish==='shashlyk' && b.wd===(wdOf(date)+1)%7)); }
+function vPrep(){
+  const twd = wdOf(today()), wk = twd>=4 ? addDays(today(), 7-twd) : weekKey(today());   // from Friday on, packing is for the coming week const key = 'prep-'+wk; const doc = get('shop', key) || {packed:{}};
+  const upd = fn => { const x = clone(get('shop', key) || {packed:{}}); x.packed = x.packed || {}; fn(x); put('shop', key, x); };
+  const bags = freezerBags();
+  const byMeat = {}; for (const b of bags) (byMeat[b.sid] = byMeat[b.sid] || []).push(b);
+  const packed = bags.filter(b => (doc.packed||{})[b.key]).length;
+  const thaw = bagsForThaw(today());
+  return frag(
+    card(h('div',{class:'row between'}, h('h2',{}, 'Заготовки в морозилку'), h('span',{class:'pill'}, 'неделя с '+dShort(wk))),
+      h('div',{class:'small'}, 'После большой закупки разложите мясо по пакетам: один пакет — одно блюдо. Накануне готовки пакет переезжает в холодильник, вечером остаётся только приготовить.'),
+      h('div',{class:'kpis'}, stat(packed+'/'+bags.length, 'пакетов готово'), stat(fmt(bags.reduce((s,b)=>s+b.g,0)/1000,1)+' кг', 'мяса и рыбы'), stat(Object.keys(byMeat).length, 'видов')),
+      thaw.length ? h('div',{class:'note warn small'}, h('b',{}, 'Сегодня вечером в холодильник: '), thaw.map(b => MEAT[b.sid].toLowerCase()+' '+b.g+' г ('+recName(b.dish)+')').join('; ')) : null),
+    ...Object.entries(byMeat).map(([sid, list]) => card(h('div',{class:'row between'}, h('h2',{}, MEAT[sid]), h('span',{class:'pill acc'}, fmt(list.reduce((s,b)=>s+b.g,0)/1000,2)+' кг · '+list.length+' пак.')),
+      h('div',{class:'list'}, list.map(b => { const on = !!(doc.packed||{})[b.key];
+        return h('div',{class:'shoprow'+(on?' on':'')}, h('div',{class:'row', style:'flex-wrap:nowrap;align-items:flex-start'},
+          h('button',{type:'button', class:'ok'+(on?' on':''), 'aria-label': on ? 'Не упаковано' : 'Упаковано', onclick: () => upd(x => { if (x.packed[b.key]) delete x.packed[b.key]; else x.packed[b.key] = Date.now(); })}, '✓'),
+          h('div',{class:'grow', style:'display:grid;gap:2px'}, h('span',{class:on?'struck':''}, h('b',{}, b.g+' г'), ' — '+recName(b.dish)), h('span',{class:'tiny muted'}, b.why+' · нарезка: '+b.cut), h('span',{class:'tiny muted'}, 'в холодильник: '+b.out)))); })))),
+    card('Ещё можно заготовить', h('ul',{class:'ul small'},
+      h('li',{}, 'Лук и морковь для тушёных блюд: нарезать на неделю (≈ 0,5 кг лука и 0,45 кг моркови), разложить по пакетам на одно блюдо. В морозилке до 2 месяцев, кладутся в кастрюлю без разморозки.'),
+      h('li',{}, 'Зелень: мелко порубить, плоский пакет. Отламывать нужное, до 3 месяцев.'),
+      h('li',{}, 'Сырники: слепить сразу двойную партию, заморозить сырыми на доске, потом в пакет. Жарить без разморозки: +3–4 минуты под крышкой.'),
+      h('li',{}, 'Ленивые вареники: нарезанные подушечки заморозить так же. Варить из морозилки 4–5 минут после всплытия.'),
+      h('li',{}, 'Отбивные можно отбить и посолить до заморозки, бёдра для тушения — натереть специями. Шашлык мариновать уже после разморозки.'))),
+    card('Как замораживать', h('ul',{class:'ul small'},
+      h('li',{}, 'Плоский пакет толщиной 1–2 см, воздух выдавить: так мясо быстрее замерзает и за ночь размораживается.'),
+      h('li',{}, 'Подписать маркером: блюдо, граммы, дата.'),
+      h('li',{}, 'Хранить при −18 °C: курица до 3–4 месяцев, свинина до 4–6, жирная рыба (скумбрия) до 2–3, нежирная до 4–6.'),
+      h('li',{}, 'Размораживать в холодильнике на нижней полке, в миске: плоский пакет — 8–12 часов. Срочно — в закрытом пакете в холодной воде, меняя воду каждые 30 минут, около часа.'),
+      h('li',{}, 'Повторно не замораживать. Рыбу, купленную замороженной, не перефасовывать с разморозкой — делить, пока она твёрдая, или брать в порционной упаковке.')))
+  );
+}
+/* fish choice card for the Menu tab */
+function fishCard(){
+  const ch = fishChoice();
+  const set = (i, v) => { const f = clone(cfg().fish || {}); f[i] = v; saveCfg({fish: f}); };
+  const opts = Object.entries(DATA.fish).map(([k,v]) => [k, v.name]);
+  return card('Рыба в меню',
+    h('div',{class:'tiny muted'}, 'Если горбуши нет, выберите замену — калории, рецепты и покупки пересчитаются.'),
+    ...DATA.slots.map((s,i) => h('div',{class:'fld'}, h('span',{class:'fl'}, s.label+' — '+(s.kind==='smet' ? 'в сметане' : 'тушёная')), chips(opts, ch[i], v => set(i, v)))),
+    h('button',{class:'btn sm', type:'button', onclick: () => saveCfg({fish: {0:'mackerel', 1:'hake', 2:'salmon_can'}})}, 'Как советует план: скумбрия · хек · горбуша-консервы'));
+}
+
 /* ---------- Menu & recipes ---------- */
 function vMenu(){
   const wd = S.ui.menuDay!=null ? S.ui.menuDay : wdOf(today());
@@ -236,6 +321,7 @@ function vMenu(){
     ...PERS.map(p => h('div',{class:'small'}, h('span',{class:'muted'}, c.targets[p].n+': '), itemsTxt(day[m][p]||[])))));
   const ids = Object.keys(DATA.recipes);
   return frag(
+    fishCard(),
     card(h('h2',{}, 'Меню недели'), chips(WD.map((d,i) => [i, d]), wd, v => { S.ui.menuDay = v; render(); }, wdOf(today())),
       ...meals,
       h('div',{class:'kpis'}, ...PERS.map(p => { const t = tot(p); return stat(fmt(t[0],0), c.targets[p].n+': ккал · Б '+fmt(t[1],0)); }))),
@@ -408,7 +494,7 @@ function qtyFmt(it, q){
   const r = q>=50 ? Math.ceil(q/10)*10 : Math.ceil(q);
   return it.u==='мл' ? (r>=1000 ? fmt(r/1000,2)+' л' : r+' мл') : (r>=1000 ? fmt(r/1000,2)+' кг' : r+' г');
 }
-function costOf(it, q){ if (G_PER_PC[it.id]) q = q/G_PER_PC[it.id]; const last = pricesOf(it.id)[0]; const pb = last && perBasis(last); if (pb && pb.u===it.u) return {v: pb.v*q/BASIS[it.u][1], real:true}; return {v: it.est*q/it.need, real:false}; }
+function costOf(it, q){ if (G_PER_PC[it.id]) q = q/G_PER_PC[it.id]; const last = pricesOf(it.id)[0]; const pb = last && perBasis(last); if (pb && pb.u===it.u) return {v: pb.v*q/BASIS[it.u][1], real:true}; return {v: (it.eu||0)*q, real:false}; }
 function vShopDay(date){
   const key = 'day-'+date; const doc = get('shop', key) || {checked:{}};
   const upd = fn => { const x = clone(get('shop', key) || {checked:{}}); fn(x); put('shop', key, x); };
@@ -441,14 +527,22 @@ function vShop(){
   if (mode!=='week') return frag(modeChips, vShopDay(mode==='today' ? today() : addDays(today(),1)));
   return frag(modeChips, vShopWeek());
 }
+function weekNeeds(wk){
+  const s = {}; for (let i=0;i<7;i++){ const n = dayNeeds(addDays(wk, i)).need; for (const k in n) s[k] = (s[k]||0) + n[k]; }
+  for (const it of DATA.shop){ if (G_PER_PC[it.id] && s[it.id]) s[it.id] = Math.ceil(s[it.id]/G_PER_PC[it.id]); }
+  s.spices = 1; if (s.coal) s.coal = Math.ceil(s.coal);
+  return s;
+}
 function vShopWeek(){
   const wk = weekKey(today()); const doc = get('shop', wk) || {checked:{}, extra:[]};
   const upd = fn => { const x = clone(get('shop', wk) || {checked:{}, extra:[]}); fn(x); put('shop', wk, x); };
   const filt = S.ui.shopWhen || 'all';
-  const items = DATA.shop.filter(it => filt==='all' || it.when.includes(filt));
+  const wn = weekNeeds(wk);
+  const shopItems = DATA.shop.filter(it => (wn[it.id]||0) > 0.01).map(it => Object.assign({}, it, {need: wn[it.id], est: (it.eu||0)*wn[it.id], buy: it.n.startsWith('Горбуша') || ['mackerel','hake','pollock'].includes(it.id) ? qtyFmt(it, wn[it.id]) : it.buy}));
+  const items = shopItems.filter(it => filt==='all' || it.when.includes(filt));
   const cats = [...new Set(items.map(it => it.cat))];
-  const bought = DATA.shop.filter(it => doc.checked[it.id]).length;
-  const total = DATA.shop.reduce((s,it) => s + estCost(it).v, 0), real = DATA.shop.filter(it => estCost(it).real).length;
+  const bought = shopItems.filter(it => doc.checked[it.id]).length;
+  const total = shopItems.reduce((s,it) => s + estCost(it).v, 0), real = shopItems.filter(it => estCost(it).real).length;
   const spent = all('prices').filter(p => p.week===wk).reduce((s,p) => s+p.price, 0);
   const row = it => {
     const on = !!doc.checked[it.id]; const open = S.ui.shopOpen===it.id; const last = pricesOf(it.id)[0]; const pb = last && perBasis(last); const ec = estCost(it);
@@ -462,8 +556,8 @@ function vShopWeek(){
   };
   return frag(
     card(h('div',{class:'row between'}, h('h2',{}, 'Покупки на неделю'), h('span',{class:'pill'}, 'с '+dShort(wk))),
-      h('div',{class:'kpis'}, stat(bought+'/'+DATA.shop.length, 'куплено'), stat(fmt(total/1000,1)+' т.₽', 'оценка недели'), stat(fmt(spent,0)+' ₽', 'потрачено')),
-      h('div',{class:'tiny muted'}, real ? 'Оценка по вашим ценам: '+real+' из '+DATA.shop.length+' позиций, остальные по средним (~).' : 'Пока оценка по средним ценам (~). Отмечая покупку, вводите цену — оценка станет точной.'),
+      h('div',{class:'kpis'}, stat(bought+'/'+shopItems.length, 'куплено'), stat(fmt(total/1000,1)+' т.₽', 'оценка недели'), stat(fmt(spent,0)+' ₽', 'потрачено')),
+      h('div',{class:'tiny muted'}, real ? 'Оценка по вашим ценам: '+real+' из '+shopItems.length+' позиций, остальные по средним (~).' : 'Пока оценка по средним ценам (~). Отмечая покупку, вводите цену — оценка станет точной.'),
       chips([['all','Все'],['Вс','Воскресенье'],['Чт','Четверг']], filt, v => { S.ui.shopWhen = v; render(); })),
     ...cats.map(cat => card(cat, h('div',{class:'list'}, items.filter(it => it.cat===cat).map(row)))),
     card('Своё', h('div',{class:'list'}, (doc.extra||[]).map((x,i) => h('div',{class:'shoprow'+(x.done?' on':'')}, h('div',{class:'row', style:'flex-wrap:nowrap'},
@@ -533,18 +627,19 @@ const ICONS = {
   today:'<svg viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M8 3v4M16 3v4"/></svg>',
   cook:'<svg viewBox="0 0 24 24"><path d="M4 10h16v6a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4z"/><path d="M2 10h20M9 6c0-1 1-1 1-2M14 6c0-1 1-1 1-2"/></svg>',
   menu:'<svg viewBox="0 0 24 24"><path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"/><path d="M5 17a3 3 0 0 1 3-3h11M9 8h6"/></svg>',
+  prep:'<svg viewBox="0 0 24 24"><path d="M12 3v18M4.2 7.5l15.6 9M4.2 16.5l15.6-9M9.5 4.5 12 7l2.5-2.5M9.5 19.5 12 17l2.5 2.5"/></svg>',
   shop:'<svg viewBox="0 0 24 24"><path d="M3 4h2l2.5 11h11L21 7H6.2"/><circle cx="9" cy="19" r="1.4"/><circle cx="17" cy="19" r="1.4"/></svg>',
   more:'<svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/></svg>'
 };
-const TABS = [['today','Сегодня'],['cook','Готовка'],['menu','Меню'],['shop','Покупки'],['more','Ещё']];
+const TABS = [['today','Сегодня'],['cook','Готовка'],['menu','Меню'],['shop','Покупки'],['prep','Заготовки'],['more','Ещё']];
 function renderTabs(){
   const cur = S.view==='recipe' ? 'menu' : S.view;
   $('#tabs').replaceChildren(...TABS.map(([k,l]) => { const a = h('a',{href:'#'+k, 'aria-current': cur===k ? 'page' : null}); a.innerHTML = ICONS[k]; a.append(h('span',{}, l)); return a; }));
 }
-const VIEWS = {today:vToday, cook:vCook, menu:vMenu, shop:vShop, more:vMore, recipe: () => vRecipe(S.arg)};
+const VIEWS = {today:vToday, cook:vCook, menu:vMenu, shop:vShop, prep:vPrep, more:vMore, recipe: () => vRecipe(S.arg)};
 function route(){ const k = (location.hash||'').slice(1); if (k.startsWith('recipe-')){ S.view = 'recipe'; S.arg = k.slice(7); } else S.view = VIEWS[k] ? k : 'today'; render(); }
 function render(){
-  S.pendingRender = false;
+  S.pendingRender = false; applyFish();
   const app = $('#app'); let view;
   try { view = VIEWS[S.view](); } catch(e){ console.error(e); view = h('div',{class:'note bad'}, 'Ошибка на экране: '+(e && e.message)+'. Записи не потеряны.'); }
   const y = window.scrollY; app.replaceChildren(view); window.scrollTo(0, y);
