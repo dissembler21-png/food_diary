@@ -27,18 +27,18 @@ function loadLocal(){
   S.seq = Object.values(S.outbox).reduce((m,i)=>Math.max(m,i.seq||0),0);
 }
 function saveLocal(){ lsSet(LS_CACHE, S.cache); lsSet(LS_OUT, S.outbox); }
-const get = (col,id) => S.cache[col][id];
-const all = col => Object.entries(S.cache[col]).map(([id,d]) => ({...d, _id:id}));
+const get = (col,id) => { const d = S.cache[col][id]; return d && !d._del ? d : undefined; };
+const all = col => Object.entries(S.cache[col]).filter(([id,d]) => !d._del).map(([id,d]) => ({...d, _id:id}));
 function put(col,id,data,keepTime){
   data = clone(data); delete data._id; if (!keepTime || !data.updatedAt) data.updatedAt = Date.now();
   S.cache[col][id] = data;
   if (!PWA) S.outbox[col+'/'+id] = {col,id,data,seq:++S.seq};
-  saveLocal(); updateSync(); scheduleRender(); flush();
+  saveLocal(); updateSync(); scheduleRender(); flush(); gistSoon();
 }
 function del(col,id){
-  delete S.cache[col][id];
+  if (PWA) S.cache[col][id] = {_del:true, updatedAt: Date.now()}; else delete S.cache[col][id];   // offline app keeps a tombstone for the gist sync
   if (!PWA) S.outbox[col+'/'+id] = {col,id,data:null,seq:++S.seq};
-  saveLocal(); updateSync(); scheduleRender(); flush();
+  saveLocal(); updateSync(); scheduleRender(); flush(); gistSoon();
 }
 const withTimeout = (p, ms) => Promise.race([p, new Promise((_,rej)=>setTimeout(()=>rej({code:'unavailable',message:'timeout'}), ms))]);
 async function flush(){
@@ -82,7 +82,7 @@ function exportTxt(){ return JSON.stringify({kind:'food-diary', from: PWA ? 'off
 function importTxt(txt){
   const j = JSON.parse(txt); const data = j.data || j; let k = 0;
   if (!COLS.some(c => data[c])) throw new Error('not a food diary');
-  for (const col of COLS) for (const [id, doc] of Object.entries(data[col]||{})){ const cur = get(col,id); if (!cur || (doc.updatedAt||0) > (cur.updatedAt||0)){ put(col, id, doc, true); k++; } }
+  for (const col of COLS) for (const [id, doc] of Object.entries(data[col]||{})){ const cur = S.cache[col][id]; if (!cur || (doc.updatedAt||0) > (cur.updatedAt||0)){ put(col, id, doc, true); k++; } }
   return k;
 }
 function updateSync(){
@@ -90,12 +90,89 @@ function updateSync(){
   const n = Object.keys(S.outbox).length;
   const rec = k => k+' '+plural(k,'запись','записи','записей');
   let cls = 'sync', top, sub;
-  if (PWA){ const k = unsentCount(); cls += k ? ' s-wait' : ' s-ok'; top = 'На телефоне'; sub = k ? rec(k)+' без копии' : 'копия сделана'; }
+  if (PWA && gistOn()){ const g = gcfg(); if (S.gs==='busy'){ top = 'Синхронизация…'; sub = 'GitHub Gist'; } else if (g.err || S.gs==='offline'){ cls += ' s-wait'; top = S.gs==='offline' ? 'Нет сети' : 'Gist: ошибка'; sub = S.gs==='offline' ? 'синхр. позже' : 'открой «Ещё»'; } else { cls += ' s-ok'; top = '✓ Gist'; sub = g.last ? 'синхр. '+hm(g.last) : 'подключён'; } }
+  else if (PWA){ const k = unsentCount(); cls += k ? ' s-wait' : ' s-ok'; top = 'На телефоне'; sub = k ? rec(k)+' без копии' : 'копия сделана'; }
   else if (S.dbState==='connecting'){ top = 'Подключение…'; sub = n ? rec(n)+' ждут' : 'к облаку'; }
   else if (S.dbState==='none'){ cls += ' s-wait'; top = 'Не в облаке'; sub = 'записи только здесь'; }
   else if (n){ const off = navigator.onLine===false || S.syncErr; cls += ' s-wait'; top = off ? 'Нет сети' : 'Сохраняю…'; sub = off ? rec(n)+' ждут сети' : rec(n); }
   else { cls += ' s-ok'; top = '✓ Сохранено'; sub = 'в облаке'; }
   el.className = cls; el.replaceChildren(h('b',{}, top), h('small',{}, sub));
+}
+
+
+/* ---------- GitHub Gist sync for the offline app: one secret gist, merged per record by updatedAt (newer wins) ---------- */
+const LS_GIST = 'fd_gist_v1', GIST_FILE = 'food-diary.json', GIST_DESC = 'Дневник питания — синхронизация (food-diary-sync)';
+const gcfg = () => lsGet(LS_GIST) || {};
+const gistOn = () => PWA && !!gcfg().token;
+async function gh(path, opt){
+  opt = opt || {};
+  const r = await fetch('https://api.github.com'+path, Object.assign({}, opt, {cache:'no-store', headers: Object.assign({'Accept':'application/vnd.github+json', 'Authorization':'Bearer '+gcfg().token, 'X-GitHub-Api-Version':'2022-11-28'}, opt.body ? {'Content-Type':'application/json'} : {})}));
+  if (!r.ok){ const e = new Error(r.status===401 ? 'токен не подходит или истёк' : r.status===403 || r.status===404 ? 'у токена нет доступа к Gist' : 'GitHub ответил '+r.status); e.status = r.status; throw e; }
+  return r.status===204 ? null : r.json();
+}
+async function gistFind(){
+  for (let p=1; p<=5; p++){ const list = await gh('/gists?per_page=100&page='+p); const f = list.find(x => x.description===GIST_DESC && x.files && x.files[GIST_FILE]); if (f) return f.id; if (list.length < 100) break; }
+  return null;
+}
+async function gistRead(id){
+  const j = await gh('/gists/'+id); const f = (j.files||{})[GIST_FILE]; if (!f) return {};
+  let txt = f.content; if (f.truncated) txt = await (await fetch(f.raw_url, {cache:'no-store'})).text();
+  const d = JSON.parse(txt || '{}'); return d.data || {};
+}
+function gistSoon(){ if (!gistOn()) return; clearTimeout(S.gst); S.gst = setTimeout(gistSync, 4000); }
+async function gistSync(){
+  if (!gistOn()) return;
+  if (S.gsBusy){ S.gsAgain = true; return; }
+  if (navigator.onLine===false){ S.gs = 'offline'; updateSync(); return; }
+  S.gsBusy = true; S.gs = 'busy'; updateSync();
+  const g = gcfg();
+  try {
+    if (!g.id) g.id = await gistFind();
+    const remote = g.id ? await gistRead(g.id) : {};
+    let changed = false, push = !g.id;
+    for (const col of COLS){
+      const R = remote[col] || {}, L = S.cache[col];
+      for (const id in R) if (!L[id] || (R[id].updatedAt||0) > (L[id].updatedAt||0)){ L[id] = R[id]; changed = true; }
+      for (const id in L) if (!R[id] || (L[id].updatedAt||0) > (R[id].updatedAt||0)) push = true;
+    }
+    if (changed){ saveLocal(); scheduleRender(); }
+    if (push){
+      const body = {description: GIST_DESC, files: {[GIST_FILE]: {content: exportTxt()}}};
+      if (g.id) await gh('/gists/'+g.id, {method:'PATCH', body: JSON.stringify(body)});
+      else { body.public = false; g.id = (await gh('/gists', {method:'POST', body: JSON.stringify(body)})).id; }
+    }
+    g.last = Date.now(); g.err = null; S.gs = 'ok'; lsSet(LS_EXPORT, Date.now());
+  } catch(e){ g.err = (e && e.message) || 'нет связи с GitHub'; S.gs = 'err'; }
+  finally {
+    const cur = gcfg(); if (cur.token===g.token) lsSet(LS_GIST, g);   // not if it was switched off meanwhile
+    S.gsBusy = false; updateSync(); scheduleRender();
+    if (S.gsAgain){ S.gsAgain = false; gistSync(); }
+  }
+}
+window.addEventListener('online', () => gistSync());
+document.addEventListener('visibilitychange', () => { if (document.visibilityState==='visible') gistSync(); });
+setInterval(() => { if (document.visibilityState==='visible') gistSync(); }, 120000);
+function gistCard(){
+  if (!PWA) return card('Синхронизация между телефонами', h('div',{class:'small'}, 'Синхронизация через GitHub Gist работает в установленном приложении (GitHub Pages). Здесь, на claude.ai, записи и так хранятся в облаке.'));
+  const g = gcfg();
+  if (!g.token){
+    const tk = h('input',{class:'in', type:'password', autocomplete:'off', placeholder:'github_pat_… или ghp_…'});
+    return card('Синхронизация через GitHub Gist',
+      h('div',{class:'small'}, 'Записи будут храниться в вашем секретном Gist и сами синхронизироваться между телефонами и браузерами, где вставлен этот же токен.'),
+      h('ol',{class:'ul small'},
+        h('li',{}, 'На GitHub: Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token.'),
+        h('li',{}, 'Срок — до года. В разделе Account permissions для «Gists» выберите Read and write. Больше ничего не включайте.'),
+        h('li',{}, 'Скопируйте токен и вставьте ниже. На втором телефоне вставьте тот же токен — он найдёт ту же копию сам.')),
+      h('div',{class:'fieldrow'}, h('span',{class:'fi'}, tk), h('button',{class:'btn primary', type:'button', onclick: () => { const v = tk.value.trim(); if (!v) return; lsSet(LS_GIST, {token: v}); S.gs = null; render(); gistSync(); }}, 'Подключить')),
+      h('div',{class:'tiny muted'}, 'Токен хранится только в этом приложении на этом устройстве. Секретный Gist не виден в поиске, но его может открыть тот, у кого есть ссылка — не пересылайте её.'));
+  }
+  const st = S.gs==='busy' ? 'Синхронизация…' : g.err ? 'Ошибка: '+g.err : g.last ? 'Синхронизировано в '+hm(g.last)+(dShort(today())!==dShort(iso(new Date(g.last))) ? ', '+dShort(iso(new Date(g.last))) : '') : 'Ещё не синхронизировано';
+  return card('Синхронизация через GitHub Gist',
+    h('div',{class:'note small'+(g.err?' bad':'')}, st),
+    g.id ? h('div',{class:'tiny muted'}, 'Gist: ', h('a',{href:'https://gist.github.com/'+g.id, target:'_blank', rel:'noopener'}, g.id.slice(0,8)+'…')) : null,
+    h('div',{class:'row'}, h('button',{class:'btn primary', type:'button', onclick: () => gistSync()}, 'Синхронизировать сейчас'),
+      confirmBtn('Отключить', () => { lsSet(LS_GIST, {}); S.gs = null; render(); updateSync(); })),
+    h('div',{class:'tiny muted'}, 'Синхронизация идёт сама: через несколько секунд после изменений, при открытии приложения и каждые 2 минуты. Отключение не удаляет записи ни здесь, ни в Gist.'));
 }
 
 /* ---------- config & nutrition ---------- */
@@ -614,6 +691,7 @@ function vMore(){
     card('Цели', ...PERS.map(p => { const T = c.targets[p]; return h('div',{style:'display:grid;gap:6px'},
       text('Имя', T.n, v => svT(p,'n')(v), {id:'t_n_'+p}),
       h('div',{class:'grid2'}, num('Калории', T.kcal, svT(p,'kcal'), {unit:'ккал', int:true, id:'t_k_'+p}), num('Белок', T.p, svT(p,'p'), {unit:'г', int:true, id:'t_p_'+p}))); })),
+    gistCard(),
     card(PWA ? 'Копия данных' : 'Синхронизация и копия',
       h('div',{class:'small'}, PWA ? 'Записи хранятся только на этом телефоне. Делайте копию раз в неделю: если телефон сбросится, её можно вставить обратно.'
         : (S.dbState==='on' ? 'Записи хранятся в облаке и на этом устройстве. ' : 'Облако сейчас недоступно, записи только на этом устройстве. ') + (n ? 'Ждут отправки: '+n+'.' : 'Всё отправлено.')),
@@ -666,5 +744,6 @@ loadLocal();
 if (activeCook()) wantWake = true;
 route(); updateSync(); tickT(true);
 connect();
+gistSync();
 if (PWA){ try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch(e){}
   if ('serviceWorker' in navigator && location.protocol==='https:') navigator.serviceWorker.register('sw.js').catch(() => {}); }
